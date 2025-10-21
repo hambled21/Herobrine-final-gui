@@ -1,0 +1,386 @@
+-- COMBINED INSTALLER SCRIPT for FE Herobrine
+-- Place this entire file as the RAW content you host (raw.githubusercontent...)
+-- Usage:
+--   Server side: run once to install ServerScript + LocalScript + RemoteEvent
+--   Client side: loadstring(game:HttpGet("..."))() will execute client payload directly
+
+local RunService = game:GetService("RunService")
+local HttpService = game:GetService("HttpService")
+
+-- --- SERVER-SIDE SOURCE (as string) ---
+local SERVER_SOURCE = [[
+-- ServerScript: HerobrineServer
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local Players = game:GetService("Players")
+local Lighting = game:GetService("Lighting")
+local SoundService = game:GetService("SoundService")
+local RunService = game:GetService("RunService")
+
+-- Ensure RemoteEvent exists
+local event = ReplicatedStorage:FindFirstChild("HerobrineEvent")
+if not event then
+    event = Instance.new("RemoteEvent")
+    event.Name = "HerobrineEvent"
+    event.Parent = ReplicatedStorage
+end
+
+-- Assets
+local BLOODY_FACE = "rbxassetid://7144199509"
+local FALLBACK_FACE = "rbxassetid://18231165369"
+local SCREAM_SOUND = "rbxassetid://9124476213"
+local GENERIC_SOUND = "rbxassetid://9124476213"
+
+_G.HEROBRINE = nil
+
+local function cleanHerobrine()
+    if _G.HEROBRINE then
+        if _G.HEROBRINE.RunConn then
+            _G.HEROBRINE.RunConn:Disconnect()
+            _G.HEROBRINE.RunConn = nil
+        end
+        if _G.HEROBRINE.Sounds then
+            for _, s in pairs(_G.HEROBRINE.Sounds) do
+                if s and s.Playing then s:Stop() end
+                if s then pcall(function() s:Destroy() end) end
+            end
+            _G.HEROBRINE.Sounds = nil
+        end
+        if _G.HEROBRINE.Model then
+            pcall(function() _G.HEROBRINE.Model:Destroy() end)
+        end
+        _G.HEROBRINE = nil
+        event:FireAllClients("HerobrineRemoved", false)
+    end
+end
+
+local function createHerobrineModel()
+    local model = Instance.new("Model")
+    model.Name = "Herobrine"
+
+    local humanoid = Instance.new("Humanoid")
+    humanoid.Parent = model
+    humanoid.Name = "Humanoid"
+    humanoid.DisplayDistanceType = Enum.HumanoidDisplayDistanceType.None
+    humanoid.AutoRotate = false
+    humanoid.WalkSpeed = 0
+
+    local root = Instance.new("Part")
+    root.Name = "HumanoidRootPart"
+    root.Size = Vector3.new(2,2,1)
+    root.Anchored = true
+    root.CanCollide = false
+    root.Transparency = 1
+    root.Parent = model
+
+    local head = Instance.new("Part")
+    head.Name = "Head"
+    head.Size = Vector3.new(2,2,1)
+    head.Anchored = true
+    head.CanCollide = false
+    head.Parent = model
+
+    local torso = Instance.new("Part")
+    torso.Name = "Torso"
+    torso.Size = Vector3.new(2,3,1)
+    torso.Anchored = true
+    torso.CanCollide = false
+    torso.Color = Color3.fromRGB(10,10,10)
+    torso.Parent = model
+
+    -- apply face decal with fallback
+    local ok = pcall(function()
+        local decal = Instance.new("Decal", head)
+        decal.Name = "Face"
+        decal.Texture = BLOODY_FACE
+    end)
+    if not ok then
+        local decal = Instance.new("Decal", head)
+        decal.Name = "Face"
+        decal.Texture = FALLBACK_FACE
+    end
+
+    _G.HEROBRINE = { Model = model, Hum = humanoid, Root = root, Sounds = {}, RunConn = nil }
+    model.Parent = workspace
+    return _G.HEROBRINE
+end
+
+local function playGlobalSound(assetId, volume, loop)
+    local s = Instance.new("Sound")
+    s.SoundId = assetId
+    s.Looped = loop or false
+    s.Volume = volume or 1
+    s.Parent = SoundService
+    s:Play()
+    if _G.HEROBRINE then
+        _G.HEROBRINE.Sounds = _G.HEROBRINE.Sounds or {}
+        table.insert(_G.HEROBRINE.Sounds, s)
+    end
+    return s
+end
+
+local function startFollow()
+    local h = _G.HEROBRINE
+    if not h then return end
+    h.Root.Anchored = false
+    if h.RunConn then h.RunConn:Disconnect() end
+    h.RunConn = RunService.Heartbeat:Connect(function()
+        if not _G.HEROBRINE then return end
+        local nearestDist = math.huge
+        local targetRoot = nil
+        for _, pl in ipairs(Players:GetPlayers()) do
+            local c = pl.Character and pl.Character:FindFirstChild("HumanoidRootPart")
+            if c then
+                local d = (c.Position - h.Root.Position).Magnitude
+                if d < nearestDist then nearestDist = d; targetRoot = c end
+            end
+        end
+        if targetRoot then
+            local speed = (nearestDist > 100) and 12 or 5
+            h.Hum.WalkSpeed = speed
+            h.Hum:MoveTo(targetRoot.Position)
+        end
+    end)
+end
+
+event.OnServerEvent:Connect(function(player, action)
+    if action == "SpawnHerobrine" then
+        cleanHerobrine()
+        local info = createHerobrineModel()
+        if not info then return end
+        local sum = Vector3.new(0,0,0)
+        local count = 0
+        for _, pl in ipairs(Players:GetPlayers()) do
+            local c = pl.Character and pl.Character:FindFirstChild("HumanoidRootPart")
+            if c then
+                local back = c.CFrame * CFrame.new(0,0,-math.random(3,8))
+                sum = sum + back.Position
+                count = count + 1
+            end
+        end
+        local spawnPos = Vector3.new(0,5,0)
+        if count > 0 then spawnPos = sum / count end
+        info.Root.CFrame = CFrame.new(spawnPos + Vector3.new(0,3,0))
+        info.Model.PrimaryPart = info.Root
+        event:FireAllClients("HerobrineSpawned", true)
+        task.delay(3, function()
+            if SCREAM_SOUND then playGlobalSound(SCREAM_SOUND, 1, false) end
+            startFollow()
+        end)
+    elseif action == "Disappear" then
+        if _G.HEROBRINE and _G.HEROBRINE.Hum then
+            _G.HEROBRINE.Hum:TakeDamage(9999)
+            cleanHerobrine()
+        end
+    elseif action == "Fog" then
+        Lighting.FogEnd = 50
+        Lighting.FogColor = Color3.fromRGB(80, 0, 0)
+        task.delay(30, function() Lighting.FogEnd = 100000 end)
+    elseif action == "Lightning" then
+        local targets = Players:GetPlayers()
+        if #targets > 0 then
+            local pl = targets[math.random(1,#targets)]
+            local root = pl.Character and pl.Character:FindFirstChild("HumanoidRootPart")
+            if root then
+                local part = Instance.new("Part", workspace)
+                part.Size = Vector3.new(1,20,1)
+                part.Anchored = true
+                part.CanCollide = false
+                part.CFrame = root.CFrame * CFrame.new(0,20,0)
+                part.Material = Enum.Material.Neon
+                part.Color = Color3.fromRGB(255,255,200)
+                game:GetService("Debris"):AddItem(part, 0.25)
+            end
+        end
+    elseif action == "JumpScare" then
+        event:FireAllClients("PlayJumpscare", BLOODY_FACE or FALLBACK_FACE)
+    elseif action == "Sound" then
+        playGlobalSound(GENERIC_SOUND, 1.2, false)
+    end
+end)
+]]
+
+-- --- CLIENT-SIDE SOURCE (as string) ---
+local CLIENT_SOURCE = [[
+-- Client LocalScript: HerobrineClient (GUI + client reactions)
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local Players = game:GetService("Players")
+local TweenService = game:GetService("TweenService")
+local event = ReplicatedStorage:WaitForChild("HerobrineEvent")
+
+local player = Players.LocalPlayer
+local guiRoot = player:WaitForChild("PlayerGui")
+
+-- ensure a top-level ScreenGui container
+local screenGui = guiRoot:FindFirstChild("FE_Herobrine_GUI")
+if not screenGui then
+    screenGui = Instance.new("ScreenGui")
+    screenGui.Name = "FE_Herobrine_GUI"
+    screenGui.ResetOnSpawn = false
+    screenGui.Parent = guiRoot
+end
+
+-- create or reuse panel
+local panel = screenGui:FindFirstChild("HerobrinePanel")
+if not panel then
+    panel = Instance.new("Frame", screenGui)
+    panel.Name = "HerobrinePanel"
+    panel.Size = UDim2.new(0, 250, 0, 340)
+    panel.Position = UDim2.new(0.05, 0, 0.25, 0)
+    panel.BackgroundColor3 = Color3.fromRGB(20,0,0)
+    panel.BackgroundTransparency = 0.15
+    panel.BorderSizePixel = 0
+    panel.Active = true
+    pcall(function() panel.Draggable = true end)
+end
+
+-- Title
+local title = panel:FindFirstChild("Title")
+if not title then
+    title = Instance.new("TextLabel", panel)
+    title.Name = "Title"
+    title.Size = UDim2.new(1,0,0,40)
+    title.Text = "HEROBRINE PANEL"
+    title.Font = Enum.Font.GothamBold
+    title.TextSize = 20
+    title.TextColor3 = Color3.fromRGB(255,0,0)
+    title.BackgroundColor3 = Color3.fromRGB(40,0,0)
+    title.BorderSizePixel = 0
+end
+
+local buttons = {}
+local function mkbtn(name, text, y)
+    if panel:FindFirstChild(name) then
+        buttons[name] = panel:FindFirstChild(name)
+        return buttons[name]
+    end
+    local b = Instance.new("TextButton", panel)
+    b.Name = name
+    b.Size = UDim2.new(1,-20,0,40)
+    b.Position = UDim2.new(0,10,0,y)
+    b.Text = text
+    b.Font = Enum.Font.Gotham
+    b.TextSize = 18
+    b.TextColor3 = Color3.new(1,1,1)
+    b.BackgroundColor3 = Color3.fromRGB(50,0,0)
+    b.BorderSizePixel = 0
+    buttons[name] = b
+    return b
+end
+
+-- create buttons (matching server actions)
+local spawnBtn = mkbtn("SpawnHerobrine","SPAWN HEROBRINE",50)
+mkbtn("Fog","FOG",100)
+mkbtn("Lightning","LIGHTNING",150)
+mkbtn("JumpScare","JUMPSCARE",200)
+mkbtn("Sound","SOUND",250)
+mkbtn("Disappear","DISAPPEAR",300)
+
+-- helper: fire action to server
+local function fireAction(action)
+    if event and event.FireServer then
+        pcall(function() event:FireServer(action) end)
+    end
+end
+
+-- bind clicks
+spawnBtn.MouseButton1Click:Connect(function() fireAction("SpawnHerobrine") end)
+buttons.Fog.MouseButton1Click:Connect(function() fireAction("Fog") end)
+buttons.Lightning.MouseButton1Click:Connect(function() fireAction("Lightning") end)
+buttons.JumpScare.MouseButton1Click:Connect(function() fireAction("JumpScare") end)
+buttons.Sound.MouseButton1Click:Connect(function() fireAction("Sound") end)
+buttons.Disappear.MouseButton1Click:Connect(function() fireAction("Disappear") end)
+
+-- fullscreen flash / jumpscare helper
+local function playFlash(faceId, duration)
+    duration = duration or 1
+    local flashGui = Instance.new("ScreenGui", player:WaitForChild("PlayerGui"))
+    flashGui.Name = "HerobrineFlash"
+    local img = Instance.new("ImageLabel", flashGui)
+    img.Size = UDim2.new(1,0,1,0)
+    img.Position = UDim2.new(0,0,0,0)
+    img.BackgroundTransparency = 1
+    img.Image = faceId or ""
+    img.ImageTransparency = 1
+    img.ZIndex = 9999
+
+    local fadeIn = TweenService:Create(img, TweenInfo.new(0.15), {ImageTransparency = 0})
+    local fadeOut = TweenService:Create(img, TweenInfo.new(0.4), {ImageTransparency = 1})
+    fadeIn:Play()
+    fadeIn.Completed:Wait()
+    task.wait(duration)
+    fadeOut:Play()
+    fadeOut.Completed:Wait()
+    flashGui:Destroy()
+end
+
+-- handle server -> client notifications
+if event and event.OnClientEvent then
+    event.OnClientEvent:Connect(function(cmd, ...)
+        if cmd == "HerobrineSpawned" then
+            local exists = ...
+            if exists and spawnBtn then spawnBtn.Text = "RESPAWN HEROBRINE" end
+        elseif cmd == "HerobrineRemoved" then
+            if spawnBtn then spawnBtn.Text = "SPAWN HEROBRINE" end
+        elseif cmd == "PlayFlash" then
+            local duration, face = ...
+            playFlash(face, duration)
+        elseif cmd == "PlayJumpscare" then
+            local face = ...
+            playFlash(face, 1.0)
+        end
+    end)
+end
+
+-- convenience: expose a small API on the ScreenGui for debugging
+if not screenGui:FindFirstChild("FE_Info") then
+    local info = Instance.new("StringValue", screenGui)
+    info.Name = "FE_Info"
+    info.Value = "FE Herobrine GUI active"
+end
+]]
+
+-- Bootstrap logic: if running on server -> install server script + localscript; if running on client -> execute client source
+if RunService:IsServer() then
+    -- Ensure ReplicatedStorage RemoteEvent exists
+    local ReplicatedStorage = game:GetService("ReplicatedStorage")
+    local event = ReplicatedStorage:FindFirstChild("HerobrineEvent")
+    if not event then
+        event = Instance.new("RemoteEvent")
+        event.Name = "HerobrineEvent"
+        event.Parent = ReplicatedStorage
+    end
+
+    -- write ServerScript into ServerScriptService
+    local ServerScriptService = game:GetService("ServerScriptService")
+    local existing = ServerScriptService:FindFirstChild("HerobrineServer")
+    if existing then
+        existing:Destroy()
+    end
+    local s = Instance.new("Script")
+    s.Name = "HerobrineServer"
+    s.Source = SERVER_SOURCE
+    s.Parent = ServerScriptService
+    print("[HerobrineInstaller] ServerScript written to ServerScriptService as 'HerobrineServer'")
+
+    -- write LocalScript into StarterGui (so it replicates to Players)
+    local StarterGui = game:GetService("StarterGui")
+    local existingL = StarterGui:FindFirstChild("HerobrineClient")
+    if existingL then existingL:Destroy() end
+    local ls = Instance.new("LocalScript")
+    ls.Name = "HerobrineClient"
+    ls.Source = CLIENT_SOURCE
+    ls.Parent = StarterGui
+    print("[HerobrineInstaller] LocalScript written to StarterGui as 'HerobrineClient'")
+
+    return
+else
+    -- running on client: execute client payload directly
+    local func, err = loadstring(CLIENT_SOURCE)
+    if not func then
+        warn("[HerobrineInstaller] client loadstring failed:", err)
+        return
+    end
+    local ok, e = pcall(func)
+    if not ok then warn("[HerobrineInstaller] client payload runtime error:", e) end
+    return
+end
